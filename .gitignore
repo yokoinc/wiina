@@ -1,0 +1,9 @@
+bin/
+obj/
+.vs/
+*.user
+libmpv-2.dll
+dist/
+publish/
+# Sources de mpv, pour consultation : https://github.com/mpv-player/mpv (commit b7b815eabe3b)
+third_party/

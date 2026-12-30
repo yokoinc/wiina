@@ -1,0 +1,270 @@
+<Window x:Class="IinaWindows.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wf="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
+        xmlns:local="clr-namespace:IinaWindows"
+        xmlns:l="clr-namespace:IinaWindows.Localization"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="wiina" Icon="pack://application:,,,/app.ico" Width="960" Height="600" MinWidth="880" MinHeight="480"
+        Background="Transparent"
+        WindowStyle="None" ResizeMode="CanResize"
+        AllowDrop="True" UseLayoutRounding="True"
+        Loaded="Window_Loaded"
+        Closing="Window_Closing"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        PreviewMouseMove="Window_PreviewMouseMove"
+        DragOver="Window_DragOver"
+        Drop="Window_Drop">
+    <shell:WindowChrome.WindowChrome>
+        <!-- Pas de barre de titre (CaptionHeight 0), mais redimensionnement par les bords -->
+        <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="-1"/>
+    </shell:WindowChrome.WindowChrome>
+    <Grid Background="Transparent" MouseLeftButtonDown="WindowBackground_MouseDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="PlaylistColumn" Width="280"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- L'image est dessinée par mpv dans un tampon, affiché ici (voir MainWindow.xaml.cs) -->
+            <Border x:Name="VideoBorder" Grid.Column="0" Background="Black" CornerRadius="8" Margin="12,12,6,8"
+                    MouseLeftButtonDown="VideoArea_MouseDown"
+                    MouseEnter="VideoArea_MouseEnter" MouseLeave="VideoArea_MouseLeave"
+                    MouseWheel="VideoArea_MouseWheel" MouseMove="VideoArea_MouseMove">
+                <Grid x:Name="VideoHost" SizeChanged="VideoHost_SizeChanged">
+                    <Image x:Name="VideoImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+
+                    <!-- OSD : effet d'un raccourci ou de la molette, affiché un instant (voir MainWindow.Osd.cs) -->
+                    <Border x:Name="OsdBadge" Visibility="Collapsed" IsHitTestVisible="False" Background="#CC1C1C1F"
+                            CornerRadius="8" Padding="14,8" Margin="16" MaxWidth="560" HorizontalAlignment="Center" VerticalAlignment="Top">
+                        <DockPanel>
+                            <TextBlock x:Name="OsdIcon" Style="{StaticResource FluentIcon}" Foreground="White" Margin="0,0,10,0"/>
+                            <Border x:Name="OsdBar" DockPanel.Dock="Right" Width="120" Height="4" CornerRadius="2" Margin="14,0,0,0"
+                                    Background="#40FFFFFF" VerticalAlignment="Center">
+                                <Border x:Name="OsdFill" HorizontalAlignment="Left" Background="White" CornerRadius="2"/>
+                            </Border>
+                            <TextBlock x:Name="OsdText" Foreground="White" FontSize="14" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" Typography.NumeralAlignment="Tabular"/>
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Fichier illisible : message affiché quelques secondes, sans bloquer la lecture -->
+                    <Border x:Name="NoticeBadge" Visibility="Collapsed" IsHitTestVisible="False" Background="#CC000000"
+                            CornerRadius="6" Padding="14,8" Margin="12,12,12,84" MaxWidth="640"
+                            HorizontalAlignment="Center" VerticalAlignment="Bottom">
+                        <TextBlock x:Name="NoticeText" Foreground="White" FontSize="13" TextWrapping="Wrap" TextAlignment="Center"
+                                   AutomationProperties.LiveSetting="Assertive"/>
+                    </Border>
+
+                    <!-- Commandes du mode PiP, visibles au survol de la petite fenêtre -->
+                    <Border x:Name="PipControls" Visibility="Collapsed" Background="#B3000000" CornerRadius="6"
+                            Padding="2" Margin="8" HorizontalAlignment="Right" VerticalAlignment="Top">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource IconButton}" ToolTip="{l:T play.pause}" Focusable="False"
+                                    AutomationProperties.Name="{l:T play.pause}" Click="PlayButton_Click">
+                                <TextBlock x:Name="PipPlayIcon" Text="&#xE769;" Style="{StaticResource FluentIcon}" Foreground="White"/>
+                            </Button>
+                            <Button Style="{StaticResource IconButton}" ToolTip="{l:T pip.quit.key}" Focusable="False"
+                                    AutomationProperties.Name="{l:T pip.quit}" Click="PipButton_Click">
+                                <TextBlock Text="&#xEE47;" Style="{StaticResource FluentIcon}" Foreground="White"/>
+                            </Button>
+                            <Button Style="{StaticResource IconButton}" ToolTip="{l:T app.close}" Focusable="False"
+                                    AutomationProperties.Name="{l:T app.close}" Click="CloseButton_Click">
+                                <TextBlock Text="&#xE8BB;" Style="{StaticResource FluentIcon}" FontSize="11" Foreground="White"/>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <Border x:Name="PlaylistBorder" Grid.Column="1" Background="{DynamicResource PanelBrush}" CornerRadius="8"
+                    Margin="6,12,12,8" ClipToBounds="True"
+                    BorderBrush="{DynamicResource BorderBrush0}" BorderThickness="1">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="16,6,4,12" MouseLeftButtonDown="DragArea_MouseDown">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+                                <Button Style="{StaticResource IconButton}" Width="34" Height="28" ToolTip="{l:T window.minimize}" Click="MinimizeButton_Click">
+                                    <TextBlock Text="&#xE921;" Style="{StaticResource FluentIcon}" FontSize="10"/>
+                                </Button>
+                                <Button Style="{StaticResource IconButton}" Width="34" Height="28" ToolTip="{l:T window.close.key}" Click="CloseButton_Click">
+                                    <TextBlock Text="&#xE8BB;" Style="{StaticResource FluentIcon}" FontSize="10"/>
+                                </Button>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Height="28">
+                                <TextBlock Text="&#xE8FD;" Style="{StaticResource FluentIcon}" FontSize="16" Margin="0,0,8,0"/>
+                                <TextBlock Text="{l:T playlist}" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <TextBlock Text="{l:T playlist.drop}" FontSize="12"
+                                   Foreground="{DynamicResource MutedBrush}" Margin="0,6,0,0"/>
+                        <TextBlock Text="{l:T playlist.open}" FontSize="12"
+                                   Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <ListBox x:Name="PlaylistBox"
+                             Background="Transparent" BorderThickness="0"
+                             Foreground="{DynamicResource TextBrush}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             MouseDoubleClick="PlaylistBox_MouseDoubleClick">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}"
+                                            Width="24" Height="24" Margin="6,0,0,0" ToolTip="{l:T playlist.remove}"
+                                            Click="RemovePlaylistItem_Click">
+                                        <TextBlock Text="&#xE711;" Style="{StaticResource FluentIcon}" FontSize="10"/>
+                                    </Button>
+                                    <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Barre de contrôle, sous la vidéo, posée sur le fond de la fenêtre -->
+        <Border x:Name="ControlBar" Grid.Row="1" Margin="4,0,4,8" Padding="12,0" Height="48"
+                Background="Transparent" BorderThickness="0"
+                MouseLeftButtonDown="DragArea_MouseDown">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="110"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="PlayButton" Grid.Column="0" Style="{StaticResource IconButton}"
+                        Width="34" Height="34" ToolTip="{l:T play.pause.key}" Click="PlayButton_Click"
+                        Background="{DynamicResource AccentBrush}">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="4">
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter TargetName="Bd" Property="Opacity" Value="0.7"/>
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                    <Path x:Name="PlayIcon" Data="{StaticResource IconPlay}"
+                          Fill="{DynamicResource BgBrush}" Width="16" Height="16" Stretch="Uniform"/>
+                </Button>
+                <TextBlock x:Name="TimeText" Grid.Column="1" Text="0:00" Foreground="{DynamicResource MutedBrush}"
+                           FontSize="12" VerticalAlignment="Center" Margin="12,0,14,0"
+                           TextAlignment="Right" Typography.NumeralAlignment="Tabular"/>
+                <local:ChapterMarks x:Name="ChapterMarks" Grid.Column="2" IsHitTestVisible="False" Fill="{DynamicResource MutedBrush}"/>
+                <Slider x:Name="SeekSlider" Grid.Column="2" Minimum="0" Maximum="1"
+                        IsMoveToPointEnabled="True" VerticalAlignment="Center"
+                        PreviewMouseLeftButtonDown="SeekSlider_MouseDown"
+                        PreviewMouseLeftButtonUp="SeekSlider_MouseUp"
+                        MouseMove="SeekSlider_MouseMove" MouseLeave="SeekSlider_MouseLeave"/>
+                <!-- Aperçu au survol : image de la vidéo à la position survolée -->
+                <Popup x:Name="ThumbPopup" PlacementTarget="{Binding ElementName=SeekSlider}" Placement="Top"
+                       AllowsTransparency="True" IsOpen="False" PopupAnimation="Fade" VerticalOffset="-8">
+                    <Border Background="{DynamicResource TooltipBrush}" CornerRadius="8" BorderBrush="{DynamicResource BorderBrush0}"
+                            BorderThickness="1" Padding="4">
+                        <StackPanel>
+                            <Image x:Name="ThumbImage" Width="160" Height="90" Stretch="Uniform"
+                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="ThumbTime" HorizontalAlignment="Center" FontSize="11" Margin="0,3,0,0"/>
+                            <TextBlock x:Name="ThumbChapter" HorizontalAlignment="Center" FontSize="11" MaxWidth="160" Visibility="Collapsed"
+                                       Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+                <TextBlock x:Name="DurationText" Grid.Column="3" Text="0:00" Foreground="{DynamicResource MutedBrush}"
+                           FontSize="12" VerticalAlignment="Center" Margin="14,0,20,0"
+                           Typography.NumeralAlignment="Tabular"/>
+                <TextBlock Grid.Column="4" Text="&#xE767;" Style="{StaticResource FluentIcon}"
+                           Foreground="{DynamicResource MutedBrush}" Margin="0,0,10,0" ToolTip="{l:T volume}"/>
+                <Slider x:Name="VolumeSlider" Grid.Column="6" Minimum="0" Maximum="130" Value="100"
+                        VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged"/>
+                <Button Grid.Column="7" Style="{StaticResource IconButton}" ToolTip="{l:T open.key}"
+                        Click="OpenButton_Click" Margin="14,0,2,0">
+                    <TextBlock Text="&#xE8B7;" Style="{StaticResource FluentIcon}"/>
+                </Button>
+                <Button x:Name="RecentsButton" Grid.Column="8" Style="{StaticResource IconButton}" Visibility="Collapsed"
+                        ToolTip="{l:T recents}" AutomationProperties.Name="{l:T recents}" Click="RecentsButton_Click">
+                    <TextBlock Text="&#xE81C;" Style="{StaticResource FluentIcon}"/>
+                </Button>
+                <!-- Dernières vidéos ouvertes ; remplie à l'ouverture -->
+                <Popup x:Name="RecentsPopup" PlacementTarget="{Binding ElementName=RecentsButton}" Placement="Top"
+                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade"
+                       HorizontalOffset="-290" VerticalOffset="-8" Closed="RecentsPopup_Closed">
+                    <Border Width="320" MaxHeight="420" MouseLeftButtonDown="TracksPopup_MouseDown" Background="{DynamicResource TooltipBrush}" CornerRadius="8"
+                            BorderBrush="{DynamicResource BorderBrush0}" BorderThickness="1" Padding="6">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="RecentsPanel"/>
+                        </ScrollViewer>
+                    </Border>
+                </Popup>
+                <Button x:Name="DvdMenuButton" Grid.Column="9" Style="{StaticResource IconButton}" Visibility="Collapsed"
+                        ToolTip="{l:T dvd.menu.key}" AutomationProperties.Name="{l:T dvd.menu}" Click="DvdMenuButton_Click">
+                    <TextBlock Text="&#xE958;" Style="{StaticResource FluentIcon}"/>
+                </Button>
+                <Button x:Name="ChaptersButton" Grid.Column="10" Style="{StaticResource IconButton}" Visibility="Collapsed"
+                        ToolTip="{l:T chapters}" AutomationProperties.Name="{l:T chapters}" Click="ChaptersButton_Click">
+                    <TextBlock Text="&#xE8A4;" Style="{StaticResource FluentIcon}"/>
+                </Button>
+                <!-- Liste des chapitres ; remplie à l'ouverture -->
+                <Popup x:Name="ChaptersPopup" PlacementTarget="{Binding ElementName=ChaptersButton}" Placement="Top"
+                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade"
+                       HorizontalOffset="-290" VerticalOffset="-8" Closed="ChaptersPopup_Closed">
+                    <Border Width="320" MaxHeight="420" MouseLeftButtonDown="TracksPopup_MouseDown" Background="{DynamicResource TooltipBrush}" CornerRadius="8"
+                            BorderBrush="{DynamicResource BorderBrush0}" BorderThickness="1" Padding="6">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="ChaptersPanel"/>
+                        </ScrollViewer>
+                    </Border>
+                </Popup>
+                <Button x:Name="TracksButton" Grid.Column="11" Style="{StaticResource IconButton}"
+                        ToolTip="{l:T tracks}" AutomationProperties.Name="{l:T tracks}"
+                        Click="TracksButton_Click">
+                    <TextBlock Text="&#xE7F0;" Style="{StaticResource FluentIcon}"/>
+                </Button>
+                <!-- Choix de la piste audio et des sous-titres ; rempli à l'ouverture -->
+                <Popup x:Name="TracksPopup" PlacementTarget="{Binding ElementName=TracksButton}" Placement="Top"
+                       AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade"
+                       HorizontalOffset="-290" VerticalOffset="-8" Closed="TracksPopup_Closed">
+                    <Border Width="320" MaxHeight="420" MouseLeftButtonDown="TracksPopup_MouseDown" Background="{DynamicResource TooltipBrush}" CornerRadius="8"
+                            BorderBrush="{DynamicResource BorderBrush0}" BorderThickness="1" Padding="6">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="TracksPanel"/>
+                        </ScrollViewer>
+                    </Border>
+                </Popup>
+                <Button Grid.Column="12" Style="{StaticResource IconButton}" ToolTip="{l:T pip.key}"
+                        AutomationProperties.Name="{l:T pip}" Click="PipButton_Click">
+                    <TextBlock Text="&#xEE49;" Style="{StaticResource FluentIcon}"/>
+                </Button>
+                <Button Grid.Column="13" Style="{StaticResource IconButton}"
+                        ToolTip="{l:T prefs.key}" Click="PreferencesButton_Click">
+                    <TextBlock Text="&#xE713;" Style="{StaticResource FluentIcon}"/>
+                </Button>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>
