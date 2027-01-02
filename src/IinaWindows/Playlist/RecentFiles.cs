@@ -79,7 +79,7 @@ namespace IinaWindows.Playlist
                 if (File.Exists(FilePath))
                 {
                     var items = JsonSerializer.Deserialize<List<RecentFile>>(File.ReadAllText(FilePath));
-                    if (items != null) return items.Where(x => !string.IsNullOrEmpty(x?.Path)).Take(Limit).ToList();
+                    if (items != null) return items.Where(x => !string.IsNullOrEmpty(x?.Path) && !PlaylistFile.IsImage(x.Path)).Take(Limit).ToList();
                 }
             }
             catch (Exception ex) when (ex is JsonException || ex is IOException || ex is UnauthorizedAccessException)

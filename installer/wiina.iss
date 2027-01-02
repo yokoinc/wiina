@@ -45,6 +45,8 @@ en.MediaFile=wiina media file
 fr.MediaFile=Fichier média wiina
 en.AppDescription=Video and audio player based on mpv
 fr.AppDescription=Lecteur vidéo et audio basé sur mpv
+en.ChooseDefault=Choose wiina as default player (opens Windows settings)
+fr.ChooseDefault=Choisir wiina comme lecteur par défaut (ouvre les paramètres Windows)
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
@@ -80,3 +82,12 @@ Root: HKCU; Subkey: "Software\wiina\Capabilities\FileAssociations"; ValueType: s
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; Windows réserve ce choix à l'utilisateur : on ne peut qu'ouvrir la page de wiina.
+Filename: "ms-settings:defaultapps?registeredAppUser={#AppName}"; Description: "{cm:ChooseDefault}"; Flags: shellexec nowait postinstall skipifsilent; Tasks: openwith; Check: IsFirstInstall
+
+[Code]
+// Une mise à jour ne repose pas la question du lecteur par défaut.
+function IsFirstInstall: Boolean;
+begin
+  Result := WizardForm.PrevAppDir = '';
+end;

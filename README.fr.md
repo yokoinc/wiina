@@ -11,7 +11,7 @@ La lecture est assurée par [mpv](https://mpv.io), comme dans IINA. L'interface 
 |---|---|
 | ![Plein écran, avec la barre de contrôle sur la vidéo](docs/fullscreen.png) | ![Fenêtre des préférences](docs/preferences.png) |
 
-wiina est tout jeune (version 0.0.0.1) et n'est pas affilié aux projets IINA et mpv.
+wiina est tout jeune (version 0.0.0.2) et n'est pas affilié aux projets IINA et mpv.
 
 ## Fonctions
 
@@ -19,13 +19,13 @@ wiina est tout jeune (version 0.0.0.1) et n'est pas affilié aux projets IINA et
 - Playlist, chapitres, pistes audio et sous-titres, aperçus sur la barre de progression, mode PiP, plein écran.
 - Images calées sur le balayage de l'écran, pour une lecture sans à-coups.
 - Films HDR convertis pour un écran normal par la carte graphique. Vulkan est nécessaire ; sinon, les zones très claires sont brûlées.
+- Musique avec pochette, titre et artiste, et un mini-lecteur.
+- En option : mode audio exclusif (WASAPI), et effet d'un plugin VST® 3 appliqué au son, pour corriger un casque.
 - Reprise de chaque vidéo là où on l'a quittée, et épisode suivant du même dossier lancé automatiquement.
 - Clair ou sombre, selon Windows.
 - Principaux raccourcis clavier de mpv, modifiables dans les préférences. Usage avancé : un `input.conf` au format mpv,
   placé dans `%APPDATA%\IINA-Windows`, les remplace tous, y compris ceux des préférences.
 - Français et anglais. Un seul fichier suffit pour ajouter une langue : voir [TRANSLATING.md](TRANSLATING.md) (en anglais).
-
-Pas encore là : sous-titres en ligne, plugins, mode musique.
 
 ## Compiler
 
@@ -44,6 +44,14 @@ Copy-Item "C:\chemin\vers\libmpv-2.dll" src\IinaWindows\bin\Release\net8.0-windo
 .\src\IinaWindows\bin\Release\net8.0-windows\wiina.exe
 ```
 
+Pour les plugins VST3, en option : il faut aussi git, et Visual Studio ou ses Build Tools avec « Développement Desktop en C++ ».
+Le premier lancement télécharge le kit VST3 de Steinberg. Sans `wiina-vst.exe`, l'option n'apparaît pas dans les préférences.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File src\VstHost\build.ps1
+Copy-Item publish\wiina-vst.exe src\IinaWindows\bin\Release\net8.0-windows\
+```
+
 ### Installeur
 
 Installer [Inno Setup 6](https://jrsoftware.org/isdl.php) (pas la 7 ; ou lancer `winget install JRSoftware.InnoSetup`), mettre `libmpv-2.dll` dans un dossier `publish` à la racine du projet, puis lancer :
@@ -52,7 +60,7 @@ Installer [Inno Setup 6](https://jrsoftware.org/isdl.php) (pas la 7 ; ou lancer 
 powershell -ExecutionPolicy Bypass -File installer\build.ps1
 ```
 
-On obtient `dist\wiina-<version>-setup.exe`, .NET compris. La version se change à un seul endroit : `<Version>` dans `IinaWindows.csproj`.
+On obtient `dist\wiina-<version>-setup.exe`, .NET et `wiina-vst.exe` compris (il faut donc git et les outils C++ ci-dessus). La version se change à un seul endroit : `<Version>` dans `IinaWindows.csproj`.
 
 ## Où trouver quoi
 
@@ -64,6 +72,7 @@ On obtient `dist\wiina-<version>-setup.exe`, .NET compris. La version se change 
 | `src/IinaWindows/Input` | Raccourcis clavier et `input.conf` |
 | `src/IinaWindows/Interop` | Fonctions de Windows : thème, balayage de l'écran, veille, instance unique |
 | `src/IinaWindows/Localization` | Langues |
+| `src/VstHost` | `wiina-vst.exe`, le programme à part qui ouvre les plugins VST3 et mesure leur effet |
 | `installer`, `tools` | Installeur, et contrôle des traductions |
 
 wiina garde ses réglages, les fichiers récents et ses journaux dans `%APPDATA%\IINA-Windows`.
@@ -79,4 +88,4 @@ Les relire avant : ils peuvent contenir le nom et le dossier de vos fichiers, et
 
 ## Licence
 
-Copyright © 2026 yokoinc. [GNU GPL v3](LICENSE), comme IINA. L'installeur contient aussi mpv et .NET, sous leurs propres licences : voir [THIRD-PARTY.md](THIRD-PARTY.md).
+Copyright © 2026 yokoinc. [GNU GPL v3](LICENSE), comme IINA. L'installeur contient aussi mpv, .NET et du code du kit VST3, sous leurs propres licences : voir [THIRD-PARTY.md](THIRD-PARTY.md).

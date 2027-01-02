@@ -35,6 +35,7 @@ namespace IinaWindows
         private int _idleRefreshes;        // balayages depuis le dernier signe de mpv
         private TimeSpan _lastRefresh;
         private double _refreshPeriod;     // ms
+        private bool _drawnSincePath;      // une image est arrivée depuis l'ouverture du fichier
         private int _untilRateCheck;       // balayages avant de vérifier la fréquence de l'écran
 
         // Aperçus de la barre de progression : une seconde instance mpv dédiée
@@ -62,6 +63,7 @@ namespace IinaWindows
         private List<Chapter> _chapters = new List<Chapter>();
         private readonly MpvPlayer _player = new MpvPlayer();
         private readonly AutoSubtitles _autoSubtitles = new AutoSubtitles();
+        private readonly AudioCorrection _correction;
         private readonly ObservableCollection<PlaylistEntry> _playlist = new ObservableCollection<PlaylistEntry>();
         private AppSettings _settings;
         private string _activeHwdec = "auto-copy";
@@ -81,6 +83,7 @@ namespace IinaWindows
         public MainWindow(string[] args)
         {
             InitializeComponent();
+            _correction = new AudioCorrection(_player);
             SourceInitialized += (_, __) => IinaWindows.Interop.WindowEffects.ApplyMica(this, IinaWindows.Interop.ThemeManager.IsDark);
             SourceInitialized += (_, __) => System.Windows.Interop.HwndSource.FromHwnd(
                 new System.Windows.Interop.WindowInteropHelper(this).Handle).AddHook(WindowProc);
@@ -117,11 +120,15 @@ namespace IinaWindows
                 UpdateDisplaySize();
                 _player.FileLoaded += () => Dispatcher.BeginInvoke(new Action(() =>
                 {
+                    _exclusiveCheckedUntil = DateTime.UtcNow.AddSeconds(3);
                     RememberFile();
                     // Sur un DVD, c'est le menu du disque qui choisit la langue.
                     if (!_player.IsDisc) AudioPreference.Apply(_player, _settings.AudioLanguage, force: false);
                     UpdateAutoSubtitles();
                 }));
+
+                // Avant le premier son : sinon la correction changerait de fréquence en route, avec une coupure.
+                _player.Preloaded += () => _correction.SetRate(AudioCorrection.RateOf(_player.GetProperty("track-list")));
 
                 _player.PlaybackFailed += (id, reason) => Dispatcher.BeginInvoke(new Action(() => OnPlaybackFailed(id, reason)));
 
@@ -179,10 +186,17 @@ namespace IinaWindows
             _lastOutsideOpen = DateTime.UtcNow;
         }
 
-        /// <summary>Ouvre des fichiers à la suite ; ceux qui n'existent pas sont signalés.</summary>
+        /// <summary>
+        /// Ouvre des fichiers à la suite ; ceux qui n'existent pas sont signalés. Les images sont écartées, sans rien
+        /// dire si elles accompagnent autre chose, comme la pochette d'un album sélectionné en entier.
+        /// </summary>
         private void OpenAll(IEnumerable<string> paths, bool append)
         {
-            foreach (string path in paths)
+            var all = paths.ToList();
+            var playable = all.Where(x => Directory.Exists(x) || !PlaylistFile.IsImage(x)).ToList();
+            if (playable.Count == 0 && all.Count > 0) ShowNotice(PlaylistEntry.NameFor(all[0], ""), T("fail.image"));
+
+            foreach (string path in playable)
             {
                 if (!File.Exists(path) && !Directory.Exists(path))
                 {
@@ -216,8 +230,33 @@ namespace IinaWindows
             {
                 case "path":
                     SyncPlaylist(selectCurrent: true);
+                    if (!(value is string path) || path.Length == 0) break;
+                    _drawnSincePath = false;
+                    _openedPath = path;
+                    _audioOpened = null;
                     // La seconde instance suit le fichier courant, quel que soit son mode d'ouverture.
-                    if (value is string path && path.Length > 0) LoadThumbs(path, null);
+                    if (!_music) LoadThumbs(path, null);
+                    break;
+
+                case "track-list":
+                    if (value is string trackList) UpdateMusicMode(trackList);
+                    break;
+
+                case "idle-active":
+                    if (!(value is bool idle && idle)) break;
+                    // Playlist vidée : plus rien à montrer.
+                    SetMusicMode(false);
+                    _bitmap = null;
+                    VideoImage.Source = null;
+                    break;
+
+                case "audio-params/samplerate":
+                    // Le format du fichier annonce parfois autre chose que ce qui en sort (HE-AAC).
+                    if (value is long rate) _correction.SetRate((int)rate);
+                    break;
+
+                case "metadata":
+                    UpdateMusicTexts();
                     break;
 
                 case "disc-menu-active":
@@ -244,6 +283,7 @@ namespace IinaWindows
                         TimeText.Text = FormatTime(pos);
                         if (!_seekDragging) SeekSlider.Value = pos;
                         UpdateOsdPosition(pos);
+                        UpdateMiniPosition(pos);
                         NoteRecentPosition(pos);
                     }
                     break;
@@ -266,7 +306,7 @@ namespace IinaWindows
                 case "pause":
                     bool isPaused = value is bool paused && paused;
                     PlayIcon.Data = (System.Windows.Media.Geometry)FindResource(isPaused ? "IconPlay" : "IconPause");
-                    PipPlayIcon.Text = isPaused ? "\uE768" : "\uE769";
+                    PipPlayIcon.Text = MiniPlayIcon.Text = isPaused ? "\uE768" : "\uE769";
                     // À la fin du dernier fichier, mpv se met en pause une fois le son terminé.
                     if (isPaused && _player.GetProperty("eof-reached") == "yes") PlayNextEpisode();
                     break;
@@ -282,10 +322,12 @@ namespace IinaWindows
 
                 case "playlist-pos":
                     SyncPlaylist(selectCurrent: true);
+                    UpdateMiniButtons();
                     break;
 
                 case "playlist-count":
                     SyncPlaylist();
+                    UpdateMiniButtons();
                     break;
 
                 case "chapter-list":
@@ -304,11 +346,12 @@ namespace IinaWindows
                     break;
 
                 case "dwidth":
-                    if (value is long w) { _videoW = (int)w; OnVideoSizeChanged(); }
-                    break;
-
                 case "dheight":
-                    if (value is long h) { _videoH = (int)h; OnVideoSizeChanged(); }
+                    // Les deux ensemble : la largeur d'un film avec la hauteur de la pochette d'avant fausserait le PiP.
+                    if (!int.TryParse(_player.GetProperty("dwidth"), out int w) || !int.TryParse(_player.GetProperty("dheight"), out int h)) break;
+                    _videoW = w;
+                    _videoH = h;
+                    OnVideoSizeChanged();
                     break;
 
                 case "video-params":
@@ -317,6 +360,7 @@ namespace IinaWindows
 
                 case "media-title":
                     Title = string.IsNullOrEmpty(value as string) ? "wiina" : value + " - wiina";
+                    UpdateMusicTexts();
                     break;
             }
         }
@@ -349,7 +393,8 @@ namespace IinaWindows
         /// <summary>La vidéo suivante peut avoir un autre format : la petite fenêtre s'y adapte.</summary>
         private void OnVideoSizeChanged()
         {
-            if (_pip && _videoW > 0 && _videoH > 0) ResizePip(Width, keepCorner: true);
+            if (_music) LayoutMusic();
+            else if (_pip && _videoW > 0 && _videoH > 0) ResizePip(_pipResized ? Width : PipWidth, keepCorner: true);
         }
 
         private readonly DispatcherTimer _displaySizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
@@ -362,6 +407,7 @@ namespace IinaWindows
         {
             _displaySizeTimer.Stop();
             _displaySizeTimer.Start();
+            LayoutMusic();
         }
 
         private void UpdateDisplaySize()
@@ -452,6 +498,8 @@ namespace IinaWindows
             {
                 _bitmap.Unlock();
             }
+            _drawnSincePath = true;
+            if (_music && _hasCover) OnCoverDrawn();
         }
 
         // ---- Keyboard ----
@@ -550,8 +598,69 @@ namespace IinaWindows
         private readonly DispatcherTimer _noticeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(7) };
         private int _noticeCount;
 
-        private void OnPlaybackFailed(long entryId, string reason) =>
-            ShowNotice(_playlist.FirstOrDefault(x => x.Id == entryId)?.DisplayName, reason);
+        private bool _exclusive;                    // le son passe en mode exclusif
+        private DateTime _exclusiveCheckedUntil;    // jusque-là, une piste audio retirée l'a été par mpv
+        private long _replayedId;                   // morceau relancé après un échec du mode exclusif
+        private DateTime _replayedAt;
+        private string _openedPath;                 // fichier en cours ; mpv, lui, peut déjà être passé au suivant
+        private string _audioOpened;                // sa piste audio, une fois choisie
+
+        private void SetExclusiveAudio(bool on)
+        {
+            if (on == _exclusive) return;
+            _exclusive = on;
+            _exclusiveCheckedUntil = DateTime.UtcNow.AddSeconds(3);
+            _player.SetProperty("audio-exclusive", on ? "yes" : "no");
+            _correction.SetExclusive(on);
+        }
+
+        /// <summary>La carte son est prise, ou refuse ce format : on repasse par Windows, sans toucher au réglage.</summary>
+        private bool LeaveExclusiveAudio()
+        {
+            if (!_exclusive) return false;
+            SetExclusiveAudio(false);
+            ShowMessage(T("exclusive.failed"));
+            return true;
+        }
+
+        /// <summary>
+        /// Quand le son ne s'ouvre pas mais qu'il y a une image, même une pochette, mpv retire la piste audio sans
+        /// erreur : le film continue muet, et une chanson passe aussitôt à la suivante.
+        /// </summary>
+        private void CheckAudioOutput(string audioSelected, bool imageSelected)
+        {
+            if (audioSelected != null) _audioOpened = audioSelected;
+            if (audioSelected != null || !imageSelected || _audioOpened == null || DateTime.UtcNow > _exclusiveCheckedUntil) return;
+
+            string track = _audioOpened;
+            _audioOpened = null;
+            if (!LeaveExclusiveAudio()) return;
+            int index = PlaylistFiles().IndexOf(_openedPath);
+            if (_music && index >= 0) Replay(index);
+            else _player.SetProperty("aid", track);
+        }
+
+        private void Replay(int index)
+        {
+            SyncPlaylist();
+            _replayedId = _playlist[index].Id;
+            _replayedAt = DateTime.UtcNow;
+            _player.Command("playlist-play-index", index.ToString(CultureInfo.InvariantCulture));
+            _player.SetProperty("pause", "no");
+        }
+
+        private void OnPlaybackFailed(long entryId, string reason)
+        {
+            int index = _playlist.ToList().FindIndex(x => x.Id == entryId);
+            if (reason == T("fail.audio") && index >= 0 && LeaveExclusiveAudio())
+            {
+                Replay(index);
+                return;
+            }
+            // Le temps de réagir, mpv a pu essayer aussi les morceaux suivants : on y reviendra normalement.
+            if (reason == T("fail.audio") && entryId != _replayedId && DateTime.UtcNow - _replayedAt < TimeSpan.FromSeconds(2)) return;
+            ShowNotice(index < 0 ? null : _playlist[index].DisplayName, reason);
+        }
 
         /// <summary>Signale un fichier illisible sur la vidéo ; plusieurs échecs rapprochés sont regroupés.</summary>
         private void ShowNotice(string name, string reason)
@@ -561,6 +670,11 @@ namespace IinaWindows
             if (_noticeCount == 2) text += "\n" + T("fail.another");
             else if (_noticeCount > 2) text += "\n" + T("fail.others", _noticeCount - 1);
 
+            ShowMessage(text);
+        }
+
+        private void ShowMessage(string text)
+        {
             NoticeText.Text = text;
             NoticeBadge.Visibility = Visibility.Visible;
             _noticeTimer.Stop();
@@ -701,6 +815,19 @@ namespace IinaWindows
             foreach (var track in audio)
                 AddTrackRow(TracksPanel, TracksPopup, track.Name, track.Details, track.Selected, () => _player.SetProperty("aid", track.Id));
 
+            // Seulement une fois qu'un plugin a été choisi dans les préférences.
+            if (!string.IsNullOrEmpty(_settings.AudioPluginPath) && AudioPlugin.IsAvailable)
+            {
+                bool on = _settings.AudioPluginEnabled;
+                AddTrackHeader(TracksPanel, T("vst.effect"));
+                bool free = _pluginRun == null;   // sinon ses réglages sont ouverts
+                AddTrackRow(TracksPanel, TracksPopup, T("vst.none"), "", !on, free ? () => EnableAudioPlugin(false) : null);
+                AddTrackRow(TracksPanel, TracksPopup, AudioPlugin.NameOf(_settings.AudioPluginPath), "", on,
+                            free ? () => EnableAudioPlugin(true) : null);
+                if (_pluginMeasuring) AddTrackRow(TracksPanel, TracksPopup, T("vst.saving"), "", false, null);
+                else if (on) AddTrackRow(TracksPanel, TracksPopup, T("pref.vst.settings"), "", false, OpenPluginSettings);
+            }
+
             AddTrackHeader(TracksPanel, T("tracks.subs"));
             AddTrackRow(TracksPanel, TracksPopup, T("tracks.off"), "", !subs.Any(t => t.Selected), () =>
             {
@@ -832,12 +959,14 @@ namespace IinaWindows
             double x = e.GetPosition(SeekSlider).X;
             int second = (int)ChapterMarks.ToTime(x, SeekSlider.Maximum, SeekSlider.ActualWidth);
 
-            // Le popup est centré sur la souris (largeur de la miniature plus la marge).
-            ThumbPopup.HorizontalOffset = x - (ThumbW + 10) / 2.0;
             ThumbTime.Text = FormatTime(second);
             var chapter = _chapters.Count > 1 ? Chapter.At(_chapters, second) : null;
             ThumbChapter.Text = chapter?.Name ?? "";
             ThumbChapter.Visibility = chapter == null ? Visibility.Collapsed : Visibility.Visible;
+            // Le popup est centré sur la souris ; sans miniature, il est plus étroit.
+            var bubble = (FrameworkElement)ThumbPopup.Child;
+            bubble.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            ThumbPopup.HorizontalOffset = x - bubble.DesiredSize.Width / 2;
             if (!ThumbPopup.IsOpen) ThumbPopup.IsOpen = true;
 
             if (second == _hoverSecond) return;
@@ -845,7 +974,7 @@ namespace IinaWindows
 
             // Image en cache : affichage immédiat. Sinon on garde l'image précédente le temps du chargement.
             _thumbTimer.Stop();
-            if (!ShowCachedThumb() && !_prefetching)
+            if (!_music && !ShowCachedThumb() && !_prefetching)
                 _thumbTimer.Start();   // demande à mpv une fois la souris posée un instant ; sinon le précalcul s'en charge
         }
 
@@ -920,7 +1049,7 @@ namespace IinaWindows
         private void StartPrefetch()
         {
             _prefetchCts?.Cancel();
-            if (_thumbs == null || SeekSlider.Maximum <= 1 || _player.GetProperty("disc-menu-active") == "yes") return;
+            if (_thumbs == null || _music || SeekSlider.Maximum <= 1 || _player.GetProperty("disc-menu-active") == "yes") return;
 
             _prefetchStep = Math.Max(3, (int)Math.Ceiling(SeekSlider.Maximum / 400.0));
             var token = (_prefetchCts = new CancellationTokenSource()).Token;
@@ -1053,8 +1182,8 @@ namespace IinaWindows
         {
             if (_recent == null || _recentIsDisc) return;
             double duration = SeekSlider.Maximum;
-            _recent.Finished = IsNearEnd(position, duration);
-            _recent.Position = !_settings.ResumePlayback || position < 10 || _recent.Finished ? 0 : position;
+            _recent.Finished = !IsShortMusic(duration) && IsNearEnd(position, duration);
+            _recent.Position = !_settings.ResumePlayback || position < 10 || _recent.Finished || IsShortMusic(duration) ? 0 : position;
             _recent.Duration = duration;
         }
 
@@ -1159,8 +1288,7 @@ namespace IinaWindows
             if (dialog.ShowDialog(this) == true)
             {
                 // Ouvrir ajoute à la playlist sans l'effacer ; la lecture démarre si rien ne joue.
-                foreach (var file in dialog.FileNames)
-                    LoadFile(file, append: true);
+                OpenAll(dialog.FileNames, append: true);
             }
         }
 
@@ -1280,7 +1408,7 @@ namespace IinaWindows
 
         /// <summary>
         /// Un DVD s'ouvre sur son menu : y reprendre une position n'aurait pas de sens.
-        /// Un film regardé jusqu'au bout, ou quitté au générique, doit repartir du début. Et rien à retenir
+        /// Une chanson non plus. Un film regardé jusqu'au bout, ou quitté au générique, doit repartir du début. Et rien à retenir
         /// d'un titre à peine ouvert, qu'on n'a fait que traverser dans la playlist.
         /// </summary>
         private bool CanResume()
@@ -1290,7 +1418,7 @@ namespace IinaWindows
             double Seconds(string name) =>
                 double.TryParse(_player.GetProperty(name), NumberStyles.Float, CultureInfo.InvariantCulture, out double x) ? x : 0;
             double position = Seconds("time-pos"), duration = Seconds("duration");
-            return position >= 10 && !IsNearEnd(position, duration);
+            return position >= 10 && !IsShortMusic(duration) && !IsNearEnd(position, duration);
         }
 
         /// <summary>Au générique : la fin du film, 3 minutes au plus.</summary>
@@ -1440,18 +1568,35 @@ namespace IinaWindows
         private void OpenPreferences()
         {
             // Les curseurs montrent l'image telle qu'elle est, réglages au clavier compris : sinon OK les annulerait.
+            if (_pluginRun == null) AdoptPluginSettings();
             var current = _settings.Clone();
             current.Brightness = (int)Math.Round(PictureLevel("brightness"));
             current.Contrast = (int)Math.Round(PictureLevel("contrast"));
             current.Saturation = (int)Math.Round(PictureLevel("saturation"));
 
             var dialog = new PreferencesWindow(current) { Owner = this };
-            if (dialog.ShowDialog() != true) return;
+            _preferences = dialog;
+            if (_pluginRun != null) dialog.LockPlugin(_pluginMeasuring);
+            else dialog.PreviewPlugin = folder => _correction.Use(folder);
+            bool? accepted = dialog.ShowDialog();
+            _preferences = null;
+            if (accepted != true)
+            {
+                ApplyAudioPlugin();   // l'aperçu s'arrête
+                return;
+            }
 
             bool hwdecChanged = (dialog.Result.HardwareDecoding ? "auto-copy" : "no") != _activeHwdec;
             bool languageChanged = dialog.Result.Language != _settings.Language;
             bool audioChanged = dialog.Result.AudioLanguage != _settings.AudioLanguage;
+            if (dialog.IsPluginLocked)
+            {
+                dialog.Result.AudioPluginEnabled = _settings.AudioPluginEnabled;
+                dialog.Result.AudioPluginPath = _settings.AudioPluginPath;
+                dialog.Result.AudioPluginProfile = _settings.AudioPluginProfile;
+            }
             _settings = dialog.Result;
+            AdoptPluginSettings();
             if (dialog.WasReset) _pictureLevels["gamma"] = 0;   // réglable seulement au clavier
             _settings.Save();
             _bindings = BuildBindings();
@@ -1483,6 +1628,8 @@ namespace IinaWindows
         /// <summary>Envoie à mpv les réglages de lecture et de sous-titres.</summary>
         private void ApplyPlayerSettings()
         {
+            SetExclusiveAudio(_settings.ExclusiveAudio);
+            ApplyAudioPlugin();
             _player.SetProperty("loop-file", _settings.LoopFile ? "inf" : "no");
             _player.SetProperty("sub-font-size", _settings.SubtitleFontSize.ToString(CultureInfo.InvariantCulture));
             _player.SetProperty("alang", AudioPreference.ToAlang(_settings.AudioLanguage));
@@ -1496,6 +1643,100 @@ namespace IinaWindows
             _pictureLevels["contrast"] = _settings.Contrast;
             _pictureLevels["saturation"] = _settings.Saturation;
             ApplyVideoFilters();
+        }
+
+        // ---- Réglages du plugin VST3 pendant la lecture ----
+
+        private AudioPlugin _pluginRun;    // sa fenêtre est ouverte, ou il est en cours de mesure
+        private bool _pluginMeasuring;
+        private bool _closed;
+        private PreferencesWindow _preferences;   // ouvertes en ce moment
+
+        private void EnableAudioPlugin(bool on)
+        {
+            if (_settings.AudioPluginEnabled == on) return;
+            _settings.AudioPluginEnabled = on;
+            _settings.Save();
+            ApplyAudioPlugin();
+        }
+
+        /// <summary>Ouvre la fenêtre du plugin sans bloquer le lecteur. Ses réglages sont gardés quand on la ferme.</summary>
+        private async void OpenPluginSettings()
+        {
+            if (_pluginRun != null)
+            {
+                _pluginRun.BringToFront(Topmost);
+                return;
+            }
+            AdoptPluginSettings();
+            string path = _settings.AudioPluginPath;
+            using var run = _pluginRun = new AudioPlugin();
+            var result = await run.Configure(path, _settings.AudioPluginProfile, Topmost,
+                step =>
+                {
+                    _pluginMeasuring = step == "mesure";
+                    if (_pluginMeasuring && _preferences?.IsPluginLocked == true) _preferences.LockPlugin(measuring: true);
+                },
+                folder => { if (!_closed) _correction.Use(folder); });
+            _pluginRun = null;
+            _pluginMeasuring = false;
+
+            if (_closed)
+            {
+                // Le lecteur est fermé, et une autre fenêtre a pu s'ouvrir depuis : on ne change que ce réglage-là.
+                var saved = AppSettings.Load();
+                if (result?.Profile != null && saved.AudioPluginEnabled && saved.AudioPluginPath == path)
+                {
+                    saved.AudioPluginProfile = result.Profile;
+                    saved.Save();
+                }
+                Application.Current.Shutdown();
+                return;
+            }
+            if (result?.Profile != null)
+            {
+                _settings.AudioPluginProfile = result.Profile;
+                _settings.Save();
+            }
+            ApplyAudioPlugin();   // en cas d'échec, l'effet d'avant revient
+            if (_preferences?.IsPluginLocked == true)
+            {
+                _preferences.UnlockPlugin(_settings.AudioPluginProfile);
+                _preferences.PreviewPlugin = folder => _correction.Use(folder);
+            }
+            if (result?.Error != null) ShowMessage(AudioPlugin.Explain(result.Error, AudioPlugin.NameOf(path)));
+        }
+
+        /// <summary>wiina se ferme avec le plugin ouvert : sans fenêtre, il finit d'enregistrer ses réglages avant de s'arrêter.</summary>
+        private void FinishPluginSettings()
+        {
+            _closed = true;
+            if (_pluginRun == null) return;
+            Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _pluginRun.Finish();
+            var limit = new DispatcherTimer { Interval = TimeSpan.FromSeconds(40) };
+            limit.Tick += (_, __) => _pluginRun?.Dispose();
+            limit.Start();
+        }
+
+        /// <summary>Une fenêtre fermée juste avant l'ouverture de celle-ci a pu finir d'enregistrer les réglages du plugin depuis.</summary>
+        private void AdoptPluginSettings()
+        {
+            var saved = AppSettings.Load();
+            // Un profil porte sa date : le plus récent l'emporte.
+            if (saved.AudioPluginPath == _settings.AudioPluginPath && AudioPlugin.FolderOf(saved.AudioPluginProfile) != null
+                && string.CompareOrdinal(saved.AudioPluginProfile, _settings.AudioPluginProfile) > 0)
+                _settings.AudioPluginProfile = saved.AudioPluginProfile;
+        }
+
+        private void ApplyAudioPlugin()
+        {
+            if (_pluginRun != null) return;   // ses réglages sont ouverts : on garde ce qu'on entend
+            AdoptPluginSettings();
+            string folder = _settings.AudioPluginEnabled ? AudioPlugin.FolderOf(_settings.AudioPluginProfile) : null;
+            if (!_correction.Use(folder) || (_settings.AudioPluginEnabled && folder == null))
+                ShowMessage(T("vst.failed", AudioPlugin.NameOf(_settings.AudioPluginPath)));
+            AudioPlugin.Clean(_settings.AudioPluginProfile);
         }
 
         private void ApplyScreenshotDirectory()
@@ -1637,6 +1878,7 @@ namespace IinaWindows
         private const double PipMaxHeight = 400;
         private const double PipMargin = 16;
         private bool _pip;
+        private bool _pipResized;   // à la souris : sa largeur est alors gardée d'une vidéo à l'autre
         private double _minWidthBeforePip, _minHeightBeforePip;
 
         private double VideoAspect => _videoW > 0 && _videoH > 0 ? (double)_videoW / _videoH : 16.0 / 9.0;
@@ -1645,7 +1887,7 @@ namespace IinaWindows
 
         private void VideoArea_MouseEnter(object sender, MouseEventArgs e)
         {
-            if (_pip) PipControls.Visibility = Visibility.Visible;
+            if (_pip && !_music) PipControls.Visibility = Visibility.Visible;
         }
 
         private void VideoArea_MouseLeave(object sender, MouseEventArgs e) => PipControls.Visibility = Visibility.Collapsed;
@@ -1662,30 +1904,58 @@ namespace IinaWindows
                 EnterVideoOnly();
                 _minWidthBeforePip = MinWidth;
                 _minHeightBeforePip = MinHeight;
-                MinWidth = 160;
-                MinHeight = 90;
                 Topmost = true;
 
                 // En bas à droite de l'écran courant, au-dessus de la barre des tâches.
                 var area = ToDips(CurrentScreen().WorkingArea);
-                ResizePip(PipWidth, keepCorner: false);
+                ApplyPipShape(keepCorner: false);
                 Left = area.Right - Width - PipMargin;
                 Top = area.Bottom - Height - PipMargin;
             }
             else
             {
                 PipControls.Visibility = Visibility.Collapsed;
+                MaxWidth = MaxHeight = double.PositiveInfinity;
                 MinWidth = _minWidthBeforePip;
                 MinHeight = _minHeightBeforePip;
+                NoticeBadge.Margin = _noticeMargin;
                 Topmost = _settings.AlwaysOnTop;
                 LeaveVideoOnly();
             }
+            LayoutMusic();
+            if (on) UpdateMiniPosition(SeekSlider.Value);
         }
+
+        /// <summary>Petite fenêtre vidéo, ou mini-lecteur si c'est de la musique.</summary>
+        private void ApplyPipShape(bool keepCorner)
+        {
+            double right = Left + Width, bottom = Top + Height;
+            _pipResized = false;
+            var area = ToDips(CurrentScreen().WorkingArea);
+            // La souris est peut-être déjà dessus : elle n'y « entrera » pas de nouveau.
+            PipControls.Visibility = keepCorner && !_music && VideoBorder.IsMouseOver ? Visibility.Visible : Visibility.Collapsed;
+            MinWidth = MinHeight = 0;
+            MaxWidth = _music ? MiniMaxWidth : double.PositiveInfinity;
+            MaxHeight = _music ? MiniHeight : double.PositiveInfinity;
+            if (_music)
+            {
+                Width = MiniWidth;
+                Height = MiniHeight;
+            }
+            else ResizePip(PipWidth, keepCorner: false);
+            MinWidth = _music ? MiniMinWidth : 160;
+            MinHeight = _music ? MiniHeight : 90;
+            NoticeBadge.Margin = _music ? new Thickness(8) : _noticeMargin;
+            if (keepCorner) PlaceCorner(right, bottom, area);
+        }
+
+        private readonly Thickness _noticeMargin = new Thickness(12, 12, 12, 84);
 
         /// <summary>Donne à la petite fenêtre les proportions de la vidéo, en gardant au besoin son coin bas droit.</summary>
         private void ResizePip(double width, bool keepCorner)
         {
             double right = Left + Width, bottom = Top + Height;
+            var area = ToDips(CurrentScreen().WorkingArea);
             double height = width / VideoAspect;
             if (height > PipMaxHeight)
             {
@@ -1694,11 +1964,14 @@ namespace IinaWindows
             }
             Width = Math.Max(MinWidth, width);
             Height = Math.Max(MinHeight, height);
-            if (keepCorner)
-            {
-                Left = right - Width;
-                Top = bottom - Height;
-            }
+            if (keepCorner) PlaceCorner(right, bottom, area);
+        }
+
+        /// <summary>Garde le coin bas droit en place, sans sortir par le haut ou la gauche de l'écran.</summary>
+        private void PlaceCorner(double right, double bottom, System.Windows.Rect area)
+        {
+            Left = Math.Max(area.Left, right - Width);
+            Top = Math.Max(area.Top, bottom - Height);
         }
 
         private const int WmSizing = 0x0214;
@@ -1709,8 +1982,9 @@ namespace IinaWindows
         /// <summary>Pendant un redimensionnement en PiP, garde les proportions de la vidéo (pas de bandes noires).</summary>
         private IntPtr WindowProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg != WmSizing || !_pip) return IntPtr.Zero;
+            if (msg != WmSizing || !_pip || _music) return IntPtr.Zero;
 
+            _pipResized = true;
             var r = System.Runtime.InteropServices.Marshal.PtrToStructure<NativeRect>(lParam);
             int edge = (int)wParam;   // 1 gauche, 2 droite, 3 haut, 4-5 coins hauts, 6 bas, 7-8 coins bas
             if (edge == 3 || edge == 6)
@@ -1737,6 +2011,7 @@ namespace IinaWindows
                 _settings.WindowHeight = Height;
             }
             _settings.Volume = VolumeSlider.Value;
+            AdoptPluginSettings();
             RememberPosition();
             _settings.Save();
 
@@ -1749,6 +2024,7 @@ namespace IinaWindows
             _thumbs?.Dispose();
             _player.Dispose();
             DismountIsos();   // après l'arrêt de mpv, qui lit le DVD depuis ce lecteur
+            FinishPluginSettings();
         }
     }
 }

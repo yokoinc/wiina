@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace IinaWindows.Settings
 {
@@ -36,8 +37,12 @@ namespace IinaWindows.Settings
         /// <summary>Démarre sans son.</summary>
         public bool StartMuted { get; set; } = false;
 
-        /// <summary>Qualité vidéo : désentrelacement automatique (mpv deinterlace=auto).</summary>
-        public bool Deinterlace { get; set; } = false;
+        /// <summary>
+        /// Désentrelace les vidéos signalées comme entrelacées, les DVD surtout (mpv deinterlace=auto).
+        /// Le nom dans le fichier a changé : la 0.0.0.1 enregistrait « décoché » sans qu'on l'ait choisi.
+        /// </summary>
+        [JsonPropertyName("AutoDeinterlace")]
+        public bool Deinterlace { get; set; } = true;
 
         /// <summary>Réduction du bruit : 0 aucune, 1 légère, 2 forte (filtre hqdn3d).</summary>
         public int Denoise { get; set; } = 0;
@@ -55,6 +60,16 @@ namespace IinaWindows.Settings
 
         /// <summary>Langue audio choisie d'office : vide (choix du fichier), vo, ou un code comme fr ou en.</summary>
         public string AudioLanguage { get; set; } = "";
+
+        /// <summary>WASAPI exclusif : le son va droit à la carte, sans le mélangeur de Windows.</summary>
+        public bool ExclusiveAudio { get; set; } = false;
+
+        /// <summary>Applique au son l'effet d'un plugin VST3, comme une correction de casque. Voir AudioPlugin.</summary>
+        public bool AudioPluginEnabled { get; set; } = false;
+
+        /// <summary>Le plugin choisi, et la mesure de son effet : un dossier de vst.</summary>
+        public string AudioPluginPath { get; set; } = "";
+        public string AudioPluginProfile { get; set; } = "";
 
         /// <summary>Active les sous-titres d'office quand l'audio est dans une autre langue.</summary>
         public bool AutoSubtitles { get; set; } = true;

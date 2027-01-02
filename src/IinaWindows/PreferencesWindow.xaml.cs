@@ -46,6 +46,8 @@ namespace IinaWindows
             foreach (string code in Languages)
                 LanguagePanel.Children.Add(new RadioButton { Tag = code, Content = NativeName(code) });
             LoadFrom(current);
+            PluginSection.Visibility = AudioPlugin.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
+            Closed += (_, __) => _pluginRun?.Dispose();
             BuildKeyRows();
             CategoryList.SelectedIndex = 0;
             Activated += (_, __) => ShowFormats();   // à jour au retour des paramètres Windows
@@ -53,6 +55,7 @@ namespace IinaWindows
             foreach (var slider in new[] { DenoiseSlider, SharpenSlider, BrightSlider, ContrastSlider, SatSlider })
                 slider.ValueChanged += (_, __) => UpdateQualityLabels();
             PreviewKeyDown += OnKeyCapture;
+            PreviewKeyDown += PluginPopup_KeyDown;
         }
 
         /// <summary>« Réinitialiser » a été utilisé.</summary>
@@ -77,6 +80,11 @@ namespace IinaWindows
             SubSizeText.Text = s.SubtitleFontSize.ToString();
             SubLangBox.Text = s.SubtitleLanguage;
             AutoSubsCheck.IsChecked = s.AutoSubtitles;
+            ExclusiveCheck.IsChecked = s.ExclusiveAudio;
+            _plugin = s.AudioPluginPath ?? "";
+            _pluginProfile = AudioPlugin.FolderOf(s.AudioPluginProfile) == null ? "" : s.AudioPluginProfile;
+            PluginCheck.IsChecked = s.AudioPluginEnabled;
+            ShowPluginMissing();
             foreach (var choice in AudioLangPanel.Children.OfType<RadioButton>())
                 choice.IsChecked = (string)choice.Tag == (s.AudioLanguage ?? "");
             ScreenshotBox.Text = s.ScreenshotDirectory;
@@ -230,6 +238,134 @@ namespace IinaWindows
                 ScreenshotBox.Text = dialog.SelectedPath;
         }
 
+        // ---- Plugin VST3 ----
+
+        private string _plugin = "";          // chemin du plugin choisi, une fois mesuré
+        private string _pluginProfile = "";
+        private AudioPlugin _pluginRun;       // sa fenêtre est ouverte, ou il est en cours de mesure
+        private const int AudioPage = 4;      // dans CategoryList
+        private bool _okAfterPlugin;          // OK cliqué pendant ce temps : on validera à la fin
+
+        /// <summary>Fait entendre une mesure sans attendre OK ; null pour le son d'origine.</summary>
+        public Action<string> PreviewPlugin { get; set; }
+
+        /// <summary>Ses réglages sont déjà ouverts depuis le lecteur : ici, on ne touche à rien.</summary>
+        public bool IsPluginLocked { get; private set; }
+
+        public void LockPlugin(bool measuring)
+        {
+            IsPluginLocked = true;
+            PluginCheck.IsEnabled = PluginButton.IsEnabled = PluginSettingsButton.IsEnabled = false;
+            ShowPlugin(T(measuring ? "pref.vst.measuring" : "pref.vst.busy", AudioPlugin.NameOf(_plugin)));
+        }
+
+        public void UnlockPlugin(string profile)
+        {
+            IsPluginLocked = false;
+            _pluginProfile = _current.AudioPluginProfile = profile;
+            PluginCheck.IsEnabled = PluginButton.IsEnabled = PluginSettingsButton.IsEnabled = true;
+            ShowPluginMissing();
+        }
+
+        private void PreviewCurrentPlugin() =>
+            PreviewPlugin?.Invoke(PluginCheck.IsChecked == true ? AudioPlugin.FolderOf(_pluginProfile) : null);
+
+        private void ShowPlugin(string status)
+        {
+            PluginName.Text = _plugin == "" ? T("pref.vst.choose") : AudioPlugin.NameOf(_plugin);
+            PluginSettingsButton.Visibility = _plugin == "" ? Visibility.Collapsed : Visibility.Visible;
+            PluginStatus.Text = status;
+            PluginStatus.Visibility = status == "" ? Visibility.Collapsed : Visibility.Visible;
+            if (status != "") ShowBottomOfPlugin();
+        }
+
+        private void PluginCheck_Changed(object sender, RoutedEventArgs e)
+        {
+            PluginPanel.Visibility = PluginCheck.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            PreviewCurrentPlugin();
+            if (PluginCheck.IsChecked != true) return;
+            if (_pluginRun == null) ShowPluginMissing();
+            ShowBottomOfPlugin();
+        }
+
+        /// <summary>Case cochée, mais rien à appliquer : dit quoi faire.</summary>
+        private void ShowPluginMissing() => ShowPlugin(
+            PluginCheck.IsChecked != true || _pluginProfile != "" ? ""
+            : _plugin == "" ? T("pref.vst.needed") : T("pref.vst.redo", AudioPlugin.NameOf(_plugin)));
+
+        /// <summary>Tout en bas de la page Audio : sans cela, boutons et messages arriveraient hors de vue.</summary>
+        private void ShowBottomOfPlugin() => Dispatcher.BeginInvoke(new Action(PluginPanel.BringIntoView), System.Windows.Threading.DispatcherPriority.Background);
+
+        private void PluginButton_Click(object sender, RoutedEventArgs e)
+        {
+            var plugins = AudioPlugin.Installed();
+            if (plugins.Count == 0)
+            {
+                ShowPlugin(T("pref.vst.none"));
+                return;
+            }
+            PluginList.Children.Clear();
+            foreach (string path in plugins)
+            {
+                var item = new Button
+                {
+                    Content = new TextBlock { Text = AudioPlugin.NameOf(path), TextTrimming = TextTrimming.CharacterEllipsis, Width = 252 },
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Margin = new Thickness(0)
+                };
+                item.Click += (_, __) =>
+                {
+                    PluginPopup.IsOpen = false;
+                    ConfigurePlugin(path);
+                };
+                PluginList.Children.Add(item);
+            }
+            PluginPopup.IsOpen = true;
+            Dispatcher.BeginInvoke(new Action(() => PluginList.Children[0].Focus()), System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        /// <summary>Échap ferme la liste, pas les préférences.</summary>
+        private void PluginPopup_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape || !PluginPopup.IsOpen) return;
+            e.Handled = true;
+            PluginPopup.IsOpen = false;
+            PluginButton.Focus();
+        }
+
+        private void PluginSettings_Click(object sender, RoutedEventArgs e) => ConfigurePlugin(_plugin);
+
+        /// <summary>Montre la fenêtre du plugin, puis mesure son effet. En cas d'échec, le plugin d'avant reste choisi.</summary>
+        private async void ConfigurePlugin(string path)
+        {
+            if (_pluginRun != null) return;
+            using var run = _pluginRun = new AudioPlugin();
+            string name = AudioPlugin.NameOf(path);
+            PluginCheck.IsEnabled = PluginButton.IsEnabled = PluginSettingsButton.IsEnabled = ResetButton.IsEnabled = false;
+            ShowPlugin(T("pref.vst.opening", name));
+
+            var result = await run.Configure(path, path == _plugin ? _pluginProfile : "",
+                Owner?.Topmost == true, step => ShowPlugin(T(step == "mesure" ? "pref.vst.measuring" : "pref.vst.window", name)),
+                PreviewPlugin ?? (_ => { }));
+
+            _pluginRun = null;
+            if (result == null) return;   // préférences fermées entre-temps
+            PluginCheck.IsEnabled = PluginButton.IsEnabled = PluginSettingsButton.IsEnabled = OkButton.IsEnabled = ResetButton.IsEnabled = true;
+            if (result.Error == null)
+            {
+                _plugin = path;
+                _pluginProfile = result.Profile;
+                ShowPlugin(T("pref.vst.ready", name));
+                PreviewCurrentPlugin();
+                if (_okAfterPlugin) Ok_Click(this, null);
+                return;
+            }
+            if (_okAfterPlugin) CategoryList.SelectedIndex = AudioPage;   // l'explication y est
+            _okAfterPlugin = false;
+            PreviewCurrentPlugin();
+            ShowPlugin(AudioPlugin.Explain(result.Error, name));
+        }
+
         private void Associate_Click(object sender, RoutedEventArgs e)
         {
             try
@@ -253,13 +389,29 @@ namespace IinaWindows
                 WindowWidth = _current.WindowWidth,
                 WindowHeight = _current.WindowHeight
             };
+            if (IsPluginLocked)
+            {
+                defaults.AudioPluginEnabled = _current.AudioPluginEnabled;
+                defaults.AudioPluginPath = _current.AudioPluginPath;
+                defaults.AudioPluginProfile = _current.AudioPluginProfile;
+            }
+            string status = PluginStatus.Text;
             LoadFrom(defaults);
+            if (IsPluginLocked) ShowPlugin(status);
             WasReset = true;
             ResetKeys_Click(sender, e);
         }
 
         private void Ok_Click(object sender, RoutedEventArgs e)
         {
+            if (_pluginRun != null)
+            {
+                _okAfterPlugin = true;
+                CategoryList.SelectedIndex = AudioPage;   // pour voir où en est l'enregistrement
+                OkButton.IsEnabled = false;
+                _pluginRun.Finish();
+                return;
+            }
             Result = _current.Clone();   // keeps window size and other untouched fields
             Result.Language = (string)LanguagePanel.Children.OfType<RadioButton>().FirstOrDefault(x => x.IsChecked == true)?.Tag ?? "";
             Result.ShowOsd = OsdCheck.IsChecked == true;
@@ -274,6 +426,10 @@ namespace IinaWindows
             Result.SubtitleFontSize = (int)SubSizeSlider.Value;
             Result.SubtitleLanguage = SubLangBox.Text.Trim();
             Result.AutoSubtitles = AutoSubsCheck.IsChecked == true;
+            Result.ExclusiveAudio = ExclusiveCheck.IsChecked == true;
+            Result.AudioPluginEnabled = PluginCheck.IsChecked == true && _pluginProfile != "";
+            Result.AudioPluginPath = _plugin;
+            Result.AudioPluginProfile = _pluginProfile;
             var audioChoice = AudioLangPanel.Children.OfType<RadioButton>().FirstOrDefault(x => x.IsChecked == true);
             if (audioChoice != null) Result.AudioLanguage = (string)audioChoice.Tag;   // sinon : langue saisie à la main, gardée
             Result.ScreenshotDirectory = ScreenshotBox.Text.Trim();

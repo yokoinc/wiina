@@ -24,6 +24,7 @@ namespace IinaWindows.Mpv
         public const int EventEndFile = 7;
         public const int EventFileLoaded = 8;
         public const int EventPropertyChange = 22;
+        public const int EventHook = 25;
 
         // mpv_end_file_reason et mpv_error
         public const int EndFileError = 4;
@@ -96,6 +97,16 @@ namespace IinaWindows.Mpv
             [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
             int format);
 
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int mpv_hook_add(
+            IntPtr ctx,
+            ulong replyUserdata,
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string name,
+            int priority);
+
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
+        public static extern int mpv_hook_continue(IntPtr ctx, ulong id);
+
         /// <summary>Returns a pointer to an event owned by libmpv; valid until the next call.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
         public static extern IntPtr mpv_wait_event(IntPtr ctx, double timeout);
@@ -155,6 +166,13 @@ namespace IinaWindows.Mpv
             public IntPtr Name;   // const char*
             public int Format;    // mpv_format
             public IntPtr Data;   // pointer to the value (double*, int*, char**, ...)
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MpvEventHook
+        {
+            public IntPtr Name;
+            public ulong Id;
         }
 
         [StructLayout(LayoutKind.Sequential)]

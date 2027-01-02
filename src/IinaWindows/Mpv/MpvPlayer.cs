@@ -59,6 +59,12 @@ namespace IinaWindows.Mpv
         public event Action<string, object> PropertyChanged;
         public event Action FileLoaded;
 
+        /// <summary>
+        /// Le fichier est ouvert, mais pas encore lu : mpv attend le retour. Levée depuis le thread d'événements ; ne pas
+        /// y attendre l'interface.
+        /// </summary>
+        public event Action Preloaded;
+
         /// <summary>Un fichier n'a pas pu être lu : identifiant dans la playlist, et raison en clair.</summary>
         public event Action<long, string> PlaybackFailed;
 
@@ -92,6 +98,7 @@ namespace IinaWindows.Mpv
             SetOption("input-vo-keyboard", "no");   // les touches passent par la fenêtre WPF
             SetOption("osc", "no");                 // l'interface dessine ses propres contrôles
             SetOption("idle", "yes");
+            SetOption("directory-filter-types", "video,audio,archive,playlist");   // pas les images d'un dossier
             SetOption("keep-open", "yes");
             SetOption("hwdec", hwdec);
             SetOption("gpu-sw", "yes");             // voir MainWindow.UpdateHdr : le filtre « gpu » planterait au lieu de refuser
@@ -155,13 +162,18 @@ namespace IinaWindows.Mpv
             {
                 // Le son et l'image se règlent pour toute l'application : revenir à un film ne doit pas
                 // ramener le volume qu'il avait. Seuls sa position, ses pistes et ses décalages sont retenus.
-                foreach (string option in new[] { "volume", "mute", "brightness", "contrast", "saturation", "deinterlace", "vf" })
+                foreach (string option in new[] { "volume", "mute", "brightness", "contrast", "saturation", "deinterlace", "vf", "af" })
                     Command("change-list", "watch-later-options", "remove", option);
 
                 Observe("dwidth", MpvNative.FormatInt64);
                 Observe("dheight", MpvNative.FormatInt64);
                 Observe("video-params", MpvNative.FormatString);      // JSON : l'image du fichier, avant les filtres
+                Observe("track-list", MpvNative.FormatString);       // JSON
+                Observe("metadata", MpvNative.FormatString);         // titre, artiste… ; change en route sur une radio
+                Observe("idle-active", MpvNative.FormatFlag);        // vrai quand il n'y a rien à lire
                 Observe("aid", MpvNative.FormatString);
+                Observe("audio-params/samplerate", MpvNative.FormatInt64);
+                MpvNative.mpv_hook_add(_ctx, 0, "on_preloaded", 0);
                 Observe("vid", MpvNative.FormatString);
                 Observe("core-idle", MpvNative.FormatFlag);          // faux seulement quand la lecture avance
                 Observe("chapter-list", MpvNative.FormatString);     // JSON
@@ -537,6 +549,11 @@ namespace IinaWindows.Mpv
 
                     case MpvNative.EventFileLoaded:
                         FileLoaded?.Invoke();
+                        break;
+
+                    case MpvNative.EventHook:
+                        try { Preloaded?.Invoke(); }
+                        finally { MpvNative.mpv_hook_continue(_ctx, Marshal.PtrToStructure<MpvNative.MpvEventHook>(ev.Data).Id); }
                         break;
 
                     case MpvNative.EventEndFile:

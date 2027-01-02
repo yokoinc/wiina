@@ -1,7 +1,7 @@
 # Third-party components
 
 wiina itself is © 2026 yokoinc, under the [GNU GPL v3](LICENSE). This repository holds no third-party code. The default keyboard shortcuts follow mpv's.
-The installer of version 0.0.0.1 also contains the components below.
+The installer also contains the components below.
 
 ## mpv (`libmpv-2.dll`)
 
@@ -27,6 +27,12 @@ Four Windows files of .NET are under Microsoft terms instead, which apply to any
 - `PresentationNative_cor3.dll`, `vcruntime140_cor3.dll` and `wpfgfx_cor3.dll`: [.NET Library License](https://dotnet.microsoft.com/dotnet_library_license.htm);
 - `D3DCompiler_47_cor3.dll`: [Windows SDK License](https://learn.microsoft.com/legal/windows-sdk/license).
 
+## VST 3 SDK (inside `wiina-vst.exe`)
+
+MIT license, © 2026 Steinberg Media Technologies GmbH. Version v3.8.1_build_84, source code: <https://github.com/steinbergmedia/vst3sdk/tree/v3.8.1_build_84>.
+The license text is installed with wiina, in `licences`. No plugin is included.
+
 ## Names
 
+VST is a registered trademark of Steinberg Media Technologies GmbH. beyerdynamic and HEADPHONE LAB belong to beyerdynamic.
 IINA, mpv, FFmpeg, Windows and .NET belong to their respective owners. wiina is an unofficial project.

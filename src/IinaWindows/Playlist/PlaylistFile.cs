@@ -12,6 +12,15 @@ namespace IinaWindows.Playlist
     {
         private static readonly string[] Extensions = { ".m3u", ".m3u8", ".pls" };
 
+        private static readonly HashSet<string> ImageExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".heic", ".heif", ".avif", ".jxl",
+            ".jp2", ".j2k", ".qoi", ".svg", ".tga"
+        };
+
+        /// <summary>wiina n'est pas une visionneuse : une image ne sert que de pochette, que mpv trouve seul.</summary>
+        public static bool IsImage(string path) => ImageExtensions.Contains(Path.GetExtension(path));
+
         /// <summary>
         /// Vrai si le fichier est une liste de titres. Un .m3u8 peut aussi décrire un flux vidéo découpé en
         /// morceaux (HLS) : il se lit alors comme une vidéo.

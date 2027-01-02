@@ -32,6 +32,8 @@ namespace IinaWindows
         {
             _osdFollowsPosition = false;
             if (!_settings.ShowOsd) return;
+            // Le mini-lecteur montre déjà la lecture, la position et le titre.
+            if (_pip && _music && (glyph == Glyph.Play || glyph == Glyph.Pause || glyph == Glyph.Position || glyph == Glyph.Video)) return;
 
             // Même réglage changé plusieurs fois de suite : la pastille ne rétrécit pas entre deux.
             double width = OsdBadge.IsVisible && OsdIcon.Text == glyph ? OsdText.ActualWidth : 0;
@@ -41,7 +43,8 @@ namespace IinaWindows
             OsdBar.Visibility = level.HasValue ? Visibility.Visible : Visibility.Collapsed;
             OsdFill.Width = OsdBar.Width * Math.Clamp(level ?? 0, 0, 1);
 
-            OsdBadge.VerticalAlignment = _pip ? VerticalAlignment.Bottom : VerticalAlignment.Top;   // en PiP, les boutons sont en haut
+            OsdBadge.VerticalAlignment = _pip && !_music ? VerticalAlignment.Bottom : VerticalAlignment.Top;   // en PiP, les boutons sont en haut
+            OsdBadge.Margin = new Thickness(_pip && _music ? 8 : 16);
             OsdBadge.BeginAnimation(OpacityProperty, null);
             OsdBadge.Visibility = Visibility.Visible;
             _osdTimer.Stop();
