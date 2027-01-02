@@ -11,7 +11,7 @@ La lecture est assurée par [mpv](https://mpv.io), comme dans IINA. L'interface 
 |---|---|
 | ![Plein écran, avec la barre de contrôle sur la vidéo](docs/fullscreen.png) | ![Fenêtre des préférences](docs/preferences.png) |
 
-wiina est tout jeune (version 0.0.0.2) et n'est pas affilié aux projets IINA et mpv.
+wiina est tout jeune (version 0.0.0.3) et n'est pas affilié aux projets IINA et mpv.
 
 ## Fonctions
 
@@ -20,6 +20,7 @@ wiina est tout jeune (version 0.0.0.2) et n'est pas affilié aux projets IINA et
 - Images calées sur le balayage de l'écran, pour une lecture sans à-coups.
 - Films HDR convertis pour un écran normal par la carte graphique. Vulkan est nécessaire ; sinon, les zones très claires sont brûlées.
 - Musique avec pochette, titre et artiste, et un mini-lecteur.
+- Touches multimédia du clavier et du casque, titre en cours affiché par Windows, et choix de la sortie audio.
 - En option : mode audio exclusif (WASAPI), et effet d'un plugin VST® 3 appliqué au son, pour corriger un casque.
 - Reprise de chaque vidéo là où on l'a quittée, et épisode suivant du même dossier lancé automatiquement.
 - Clair ou sombre, selon Windows.

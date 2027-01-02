@@ -11,7 +11,7 @@ Playback is handled by [mpv](https://mpv.io), as in IINA. The interface is writt
 |---|---|
 | ![Full screen, with the control bar over the video](docs/fullscreen.png) | ![Preferences window](docs/preferences.png) |
 
-wiina is young (version 0.0.0.2) and is not affiliated with the IINA or mpv projects.
+wiina is young (version 0.0.0.3) and is not affiliated with the IINA or mpv projects.
 
 ## Features
 
@@ -20,6 +20,7 @@ wiina is young (version 0.0.0.2) and is not affiliated with the IINA or mpv proj
 - Frames timed to the screen refresh, for smooth playback.
 - HDR films converted for a normal screen by the graphics card. This needs Vulkan; without it, very bright areas are blown out.
 - Music with its cover, title and artist, and a mini player.
+- Media keys on the keyboard and headset, current title shown by Windows, and choice of the audio output.
 - Optional: exclusive audio mode (WASAPI), and the effect of a VST® 3 plugin applied to the sound, for headphone correction.
 - Remembers where each video stopped, and continues with the next episode in the folder.
 - Light or dark, following Windows.

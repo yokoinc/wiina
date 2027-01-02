@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using IinaWindows.Input;
+using IinaWindows.Mpv;
 using IinaWindows.Settings;
 using WinForms = System.Windows.Forms;
 using static IinaWindows.Localization.Lang;
@@ -55,7 +56,7 @@ namespace IinaWindows
             foreach (var slider in new[] { DenoiseSlider, SharpenSlider, BrightSlider, ContrastSlider, SatSlider })
                 slider.ValueChanged += (_, __) => UpdateQualityLabels();
             PreviewKeyDown += OnKeyCapture;
-            PreviewKeyDown += PluginPopup_KeyDown;
+            PreviewKeyDown += Popup_KeyDown;
         }
 
         /// <summary>« Réinitialiser » a été utilisé.</summary>
@@ -73,6 +74,7 @@ namespace IinaWindows
             LoopCheck.IsChecked = s.LoopFile;
             NextEpisodeCheck.IsChecked = s.AutoNextEpisode;
             MuteCheck.IsChecked = s.StartMuted;
+            MediaKeysCheck.IsChecked = s.MediaKeys;
             HwDecCheck.IsChecked = s.HardwareDecoding;
             TopmostCheck.IsChecked = s.AlwaysOnTop;
             VolumeSlider.Value = s.Volume;
@@ -80,6 +82,7 @@ namespace IinaWindows
             SubSizeText.Text = s.SubtitleFontSize.ToString();
             SubLangBox.Text = s.SubtitleLanguage;
             AutoSubsCheck.IsChecked = s.AutoSubtitles;
+            ChooseOutput(new AudioOutput(s.AudioDevice ?? "", s.AudioDeviceName ?? ""));
             ExclusiveCheck.IsChecked = s.ExclusiveAudio;
             _plugin = s.AudioPluginPath ?? "";
             _pluginProfile = AudioPlugin.FolderOf(s.AudioPluginProfile) == null ? "" : s.AudioPluginProfile;
@@ -238,6 +241,27 @@ namespace IinaWindows
                 ScreenshotBox.Text = dialog.SelectedPath;
         }
 
+        // ---- Sortie audio ----
+
+        private AudioOutput _output;   // choisie ; un nom de mpv vide pour celle de Windows
+
+        /// <summary>Les sorties branchées en ce moment.</summary>
+        public IReadOnlyList<AudioOutput> AudioOutputs { get; set; } = Array.Empty<AudioOutput>();
+
+        private void ChooseOutput(AudioOutput output)
+        {
+            _output = output;
+            OutputName.Text = output.Id == "" ? T("pref.output.windows") : output.Name;
+        }
+
+        private void OutputButton_Click(object sender, RoutedEventArgs e)
+        {
+            var choices = AudioOutputs.Prepend(new AudioOutput("", T("pref.output.windows")));
+            // Débranchée en ce moment : elle reste choisie, et servira dès qu'elle reviendra.
+            if (_output.Id != "" && AudioOutputs.All(x => x.Id != _output.Id)) choices = choices.Append(_output);
+            OpenList(OutputPopup, OutputList, 312, choices, x => x.Name, ChooseOutput);
+        }
+
         // ---- Plugin VST3 ----
 
         private string _plugin = "";          // chemin du plugin choisi, une fois mesuré
@@ -304,33 +328,40 @@ namespace IinaWindows
                 ShowPlugin(T("pref.vst.none"));
                 return;
             }
-            PluginList.Children.Clear();
-            foreach (string path in plugins)
+            OpenList(PluginPopup, PluginList, 252, plugins, AudioPlugin.NameOf, ConfigurePlugin);
+        }
+
+        /// <summary>Ouvre une liste sous son bouton : un choix la referme.</summary>
+        private void OpenList<T>(System.Windows.Controls.Primitives.Popup popup, StackPanel list, double width, IEnumerable<T> choices, Func<T, string> name, Action<T> choose)
+        {
+            list.Children.Clear();
+            foreach (T choice in choices)
             {
                 var item = new Button
                 {
-                    Content = new TextBlock { Text = AudioPlugin.NameOf(path), TextTrimming = TextTrimming.CharacterEllipsis, Width = 252 },
+                    Content = new TextBlock { Text = name(choice), TextTrimming = TextTrimming.CharacterEllipsis, Width = width },
                     Padding = new Thickness(10, 6, 10, 6),
                     Margin = new Thickness(0)
                 };
                 item.Click += (_, __) =>
                 {
-                    PluginPopup.IsOpen = false;
-                    ConfigurePlugin(path);
+                    popup.IsOpen = false;
+                    choose(choice);
                 };
-                PluginList.Children.Add(item);
+                list.Children.Add(item);
             }
-            PluginPopup.IsOpen = true;
-            Dispatcher.BeginInvoke(new Action(() => PluginList.Children[0].Focus()), System.Windows.Threading.DispatcherPriority.Input);
+            popup.IsOpen = true;
+            Dispatcher.BeginInvoke(new Action(() => list.Children[0].Focus()), System.Windows.Threading.DispatcherPriority.Input);
         }
 
         /// <summary>Échap ferme la liste, pas les préférences.</summary>
-        private void PluginPopup_KeyDown(object sender, KeyEventArgs e)
+        private void Popup_KeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key != Key.Escape || !PluginPopup.IsOpen) return;
+            var (popup, button) = OutputPopup.IsOpen ? (OutputPopup, OutputButton) : (PluginPopup, PluginButton);
+            if (e.Key != Key.Escape || !popup.IsOpen) return;
             e.Handled = true;
-            PluginPopup.IsOpen = false;
-            PluginButton.Focus();
+            popup.IsOpen = false;
+            button.Focus();
         }
 
         private void PluginSettings_Click(object sender, RoutedEventArgs e) => ConfigurePlugin(_plugin);
@@ -420,12 +451,15 @@ namespace IinaWindows
             Result.LoopFile = LoopCheck.IsChecked == true;
             Result.AutoNextEpisode = NextEpisodeCheck.IsChecked == true;
             Result.StartMuted = MuteCheck.IsChecked == true;
+            Result.MediaKeys = MediaKeysCheck.IsChecked == true;
             Result.HardwareDecoding = HwDecCheck.IsChecked == true;
             Result.AlwaysOnTop = TopmostCheck.IsChecked == true;
             Result.Volume = VolumeSlider.Value;
             Result.SubtitleFontSize = (int)SubSizeSlider.Value;
             Result.SubtitleLanguage = SubLangBox.Text.Trim();
             Result.AutoSubtitles = AutoSubsCheck.IsChecked == true;
+            Result.AudioDevice = _output.Id;
+            Result.AudioDeviceName = _output.Id == "" ? "" : _output.Name;
             Result.ExclusiveAudio = ExclusiveCheck.IsChecked == true;
             Result.AudioPluginEnabled = PluginCheck.IsChecked == true && _pluginProfile != "";
             Result.AudioPluginPath = _plugin;

@@ -54,6 +54,7 @@ namespace IinaWindows
             // La pochette a pu être dessinée avant que les pistes soient connues.
             if (_music && cover && !_coverDrawn && _videoW > 0 && _drawnSincePath) OnCoverDrawn();
             LayoutMusic();
+            UpdateMediaInfo();
             if (audio) CheckAudioOutput(audioOn, imageOn);
         }
 
@@ -90,12 +91,7 @@ namespace IinaWindows
         private void UpdateMusicTexts()
         {
             if (!_music) return;
-            string Tag(string name) => _player.GetProperty("metadata/by-key/" + name)?.Trim() ?? "";
-
-            string title = _player.GetProperty("media-title") ?? "";
-            if (title.Length > 0 && title == _player.GetProperty("filename")) title = Path.GetFileNameWithoutExtension(title);
-            string artist = Tag("artist"), album = Tag("album");
-            if (artist == "") artist = Tag("album_artist");
+            string title = CurrentTitle(), artist = CurrentArtist(), album = CurrentTag("album");
             string details = string.Join(" · ", new[] { artist, album }.Where(x => x != ""));
 
             MusicTitle.Text = MiniTitle.Text = title;
@@ -118,6 +114,8 @@ namespace IinaWindows
             blurred.Freeze();
             MusicBackdrop.Source = blurred;
             LayoutMusic();
+            _mediaShown = null;   // même image WPF, autre pochette
+            UpdateMediaInfo();
         }
 
         /// <summary>Place la pochette selon la fenêtre, et montre la vue qui convient.</summary>

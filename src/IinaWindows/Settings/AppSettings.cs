@@ -34,6 +34,9 @@ namespace IinaWindows.Settings
         /// <summary>À la fin d'une vidéo, lance l'épisode suivant du même dossier.</summary>
         public bool AutoNextEpisode { get; set; } = true;
 
+        /// <summary>Touches multimédia, et lecture en cours affichée par Windows.</summary>
+        public bool MediaKeys { get; set; } = true;
+
         /// <summary>Démarre sans son.</summary>
         public bool StartMuted { get; set; } = false;
 
@@ -60,6 +63,10 @@ namespace IinaWindows.Settings
 
         /// <summary>Langue audio choisie d'office : vide (choix du fichier), vo, ou un code comme fr ou en.</summary>
         public string AudioLanguage { get; set; } = "";
+
+        /// <summary>Sortie audio choisie : son nom pour mpv, vide pour celle de Windows, et celui à afficher. Voir AudioOutput.</summary>
+        public string AudioDevice { get; set; } = "";
+        public string AudioDeviceName { get; set; } = "";
 
         /// <summary>WASAPI exclusif : le son va droit à la carte, sans le mélangeur de Windows.</summary>
         public bool ExclusiveAudio { get; set; } = false;

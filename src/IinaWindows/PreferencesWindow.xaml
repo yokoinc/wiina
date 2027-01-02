@@ -177,7 +177,9 @@
                             <CheckBox x:Name="ResumeCheck" Content="{l:T pref.resume}" Margin="0,0,0,10"/>
                             <CheckBox x:Name="NextEpisodeCheck" Content="{l:T pref.next}" Margin="0,0,0,10"/>
                             <CheckBox x:Name="LoopCheck" Content="{l:T pref.loop}" Margin="0,0,0,10"/>
-                            <CheckBox x:Name="MuteCheck" Content="{l:T pref.mute}"/>
+                            <CheckBox x:Name="MuteCheck" Content="{l:T pref.mute}" Margin="0,0,0,10"/>
+                            <CheckBox x:Name="MediaKeysCheck" Content="{l:T pref.mediakeys}" Margin="0,0,0,4"/>
+                            <TextBlock Text="{l:T pref.mediakeys.hint}" Style="{StaticResource Hint}" Margin="26,0,0,0"/>
                         </StackPanel>
 
                         <StackPanel x:Name="PaneVideo" Visibility="Collapsed">
@@ -241,6 +243,25 @@
                             </StackPanel>
                             <TextBlock Text="{l:T pref.audio.hint}" Style="{StaticResource Hint}" Margin="0,0,0,22"/>
 
+                            <TextBlock Text="{l:T pref.output}" Style="{StaticResource Hint}"/>
+                            <Button x:Name="OutputButton" Padding="12,5" MinHeight="32" Margin="0,0,0,22" HorizontalAlignment="Left"
+                                    Background="{DynamicResource CardBrush}" Click="OutputButton_Click">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock x:Name="OutputName" MaxWidth="320" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
+                                               Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                            <Popup x:Name="OutputPopup" PlacementTarget="{Binding ElementName=OutputButton}" Placement="Bottom"
+                                   AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade" VerticalOffset="4">
+                                <Border Width="360" MaxHeight="260" PreviewKeyDown="Popup_KeyDown" Background="{DynamicResource TooltipBrush}" CornerRadius="8"
+                                        BorderBrush="{DynamicResource BorderBrush0}" BorderThickness="1" Padding="6">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <StackPanel x:Name="OutputList" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+
                             <CheckBox x:Name="ExclusiveCheck" Content="{l:T pref.exclusive}" Margin="0,0,0,8"/>
                             <TextBlock Text="{l:T pref.exclusive.hint}" Style="{StaticResource Hint}" Margin="0,0,0,22"/>
 
@@ -263,7 +284,7 @@
                                     </StackPanel>
                                     <Popup x:Name="PluginPopup" PlacementTarget="{Binding ElementName=PluginButton}" Placement="Bottom"
                                            AllowsTransparency="True" StaysOpen="False" PopupAnimation="Fade" VerticalOffset="4">
-                                        <Border Width="300" MaxHeight="260" PreviewKeyDown="PluginPopup_KeyDown" Background="{DynamicResource TooltipBrush}" CornerRadius="8"
+                                        <Border Width="300" MaxHeight="260" PreviewKeyDown="Popup_KeyDown" Background="{DynamicResource TooltipBrush}" CornerRadius="8"
                                                 BorderBrush="{DynamicResource BorderBrush0}" BorderThickness="1" Padding="6">
                                             <ScrollViewer VerticalScrollBarVisibility="Auto">
                                                 <StackPanel x:Name="PluginList" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.DirectionalNavigation="Cycle"/>

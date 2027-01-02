@@ -172,6 +172,7 @@ namespace IinaWindows.Mpv
                 Observe("metadata", MpvNative.FormatString);         // titre, artiste… ; change en route sur une radio
                 Observe("idle-active", MpvNative.FormatFlag);        // vrai quand il n'y a rien à lire
                 Observe("aid", MpvNative.FormatString);
+                Observe("audio-device-list", MpvNative.FormatString);   // JSON ; change quand on branche un casque
                 Observe("audio-params/samplerate", MpvNative.FormatInt64);
                 MpvNative.mpv_hook_add(_ctx, 0, "on_preloaded", 0);
                 Observe("vid", MpvNative.FormatString);

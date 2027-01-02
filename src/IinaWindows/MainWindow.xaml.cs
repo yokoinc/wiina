@@ -120,7 +120,7 @@ namespace IinaWindows
                 UpdateDisplaySize();
                 _player.FileLoaded += () => Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    _exclusiveCheckedUntil = DateTime.UtcNow.AddSeconds(3);
+                    _outputCheckedUntil = DateTime.UtcNow.AddSeconds(3);
                     RememberFile();
                     // Sur un DVD, c'est le menu du disque qui choisit la langue.
                     if (!_player.IsDisc) AudioPreference.Apply(_player, _settings.AudioLanguage, force: false);
@@ -129,6 +129,7 @@ namespace IinaWindows
 
                 // Avant le premier son : sinon la correction changerait de fréquence en route, avec une coupure.
                 _player.Preloaded += () => _correction.SetRate(AudioCorrection.RateOf(_player.GetProperty("track-list")));
+                _player.Preloaded += StartReplayed;
 
                 _player.PlaybackFailed += (id, reason) => Dispatcher.BeginInvoke(new Action(() => OnPlaybackFailed(id, reason)));
 
@@ -233,6 +234,7 @@ namespace IinaWindows
                     if (!(value is string path) || path.Length == 0) break;
                     _drawnSincePath = false;
                     _openedPath = path;
+                    _openedPosition = 0;
                     _audioOpened = null;
                     // La seconde instance suit le fichier courant, quel que soit son mode d'ouverture.
                     if (!_music) LoadThumbs(path, null);
@@ -248,6 +250,12 @@ namespace IinaWindows
                     SetMusicMode(false);
                     _bitmap = null;
                     VideoImage.Source = null;
+                    UpdateMediaState();
+                    break;
+
+                case "audio-device-list":
+                    if (_ready) ApplyAudioDevice();   // avant, les réglages s'en chargent
+                    if (_preferences != null) _preferences.AudioOutputs = AudioOutput.Parse(_player.GetProperty("audio-device-list"));
                     break;
 
                 case "audio-params/samplerate":
@@ -257,6 +265,7 @@ namespace IinaWindows
 
                 case "metadata":
                     UpdateMusicTexts();
+                    UpdateMediaInfo();
                     break;
 
                 case "disc-menu-active":
@@ -280,6 +289,9 @@ namespace IinaWindows
                 case "time-pos":
                     if (value is double pos)
                     {
+                        // Privé de son, un morceau saute à sa fin : ce n'est pas là qu'il faudra reprendre.
+                        if (Math.Abs(pos - _openedPosition) < 1 || (_player.GetProperty("aid") != "no" && _player.GetProperty("eof-reached") != "yes"))
+                            _openedPosition = pos;
                         TimeText.Text = FormatTime(pos);
                         if (!_seekDragging) SeekSlider.Value = pos;
                         UpdateOsdPosition(pos);
@@ -308,7 +320,10 @@ namespace IinaWindows
                     PlayIcon.Data = (System.Windows.Media.Geometry)FindResource(isPaused ? "IconPlay" : "IconPause");
                     PipPlayIcon.Text = MiniPlayIcon.Text = isPaused ? "\uE768" : "\uE769";
                     // À la fin du dernier fichier, mpv se met en pause une fois le son terminé.
-                    if (isPaused && _player.GetProperty("eof-reached") == "yes") PlayNextEpisode();
+                    bool ended = isPaused && _player.GetProperty("eof-reached") == "yes";
+                    _userPaused = isPaused && !ended;
+                    if (ended) PlayNextEpisode();
+                    UpdateMediaState();
                     break;
 
                 case "volume":
@@ -323,11 +338,13 @@ namespace IinaWindows
                 case "playlist-pos":
                     SyncPlaylist(selectCurrent: true);
                     UpdateMiniButtons();
+                    UpdateMediaState();
                     break;
 
                 case "playlist-count":
                     SyncPlaylist();
                     UpdateMiniButtons();
+                    UpdateMediaState();
                     break;
 
                 case "chapter-list":
@@ -361,6 +378,7 @@ namespace IinaWindows
                 case "media-title":
                     Title = string.IsNullOrEmpty(value as string) ? "wiina" : value + " - wiina";
                     UpdateMusicTexts();
+                    UpdateMediaInfo();
                     break;
             }
         }
@@ -599,19 +617,75 @@ namespace IinaWindows
         private int _noticeCount;
 
         private bool _exclusive;                    // le son passe en mode exclusif
-        private DateTime _exclusiveCheckedUntil;    // jusque-là, une piste audio retirée l'a été par mpv
-        private long _replayedId;                   // morceau relancé après un échec du mode exclusif
+        private string _device = "auto";            // sortie demandée à mpv
+        private string _deviceMissing;              // celle qu'on a signalée absente
+        private bool _retryOutput;                  // on vient de la quitter : la piste audio est à rouvrir si mpv l'a retirée
+        private DateTime _outputCheckedUntil;       // jusque-là, une piste audio retirée l'a été par mpv
+        private long _replayedId;                   // morceau relancé après un échec de la sortie audio
+        private volatile Tuple<string, double> _replayed;   // son chemin, et où il en était
         private DateTime _replayedAt;
         private string _openedPath;                 // fichier en cours ; mpv, lui, peut déjà être passé au suivant
+        private double _openedPosition;             // où il en est
+        private bool _userPaused;                   // en pause, et pas par mpv à la fin du dernier fichier
         private string _audioOpened;                // sa piste audio, une fois choisie
 
         private void SetExclusiveAudio(bool on)
         {
             if (on == _exclusive) return;
             _exclusive = on;
-            _exclusiveCheckedUntil = DateTime.UtcNow.AddSeconds(3);
+            _outputCheckedUntil = DateTime.UtcNow.AddSeconds(3);
             _player.SetProperty("audio-exclusive", on ? "yes" : "no");
             _correction.SetExclusive(on);
+        }
+
+        /// <summary>La sortie choisie dans les préférences ; celle de Windows tant qu'elle n'est pas branchée.</summary>
+        private void ApplyAudioDevice()
+        {
+            string chosen = _settings.AudioDevice;
+            if (!string.IsNullOrEmpty(chosen) && !IsPluggedIn(chosen))
+            {
+                LeaveAudioDevice();
+                return;
+            }
+            _deviceMissing = null;
+            string device = string.IsNullOrEmpty(chosen) ? "auto" : chosen;
+            if (device == _device) return;
+            SetAudioDevice(device);
+            SetExclusiveAudio(_settings.ExclusiveAudio);   // l'autre sortie a pu le refuser
+        }
+
+        private bool IsPluggedIn(string device) =>
+            device == "auto" || AudioOutput.Parse(_player.GetProperty("audio-device-list")).Any(x => x.Id == device);
+
+        private void SetAudioDevice(string device)
+        {
+            if (device == _device) return;
+            _device = device;
+            _outputCheckedUntil = DateTime.UtcNow.AddSeconds(3);
+            _player.SetProperty("audio-device", device);
+        }
+
+        private void LeaveAudioDevice()
+        {
+            if (_deviceMissing != _settings.AudioDevice) ShowMessage(T("output.missing", _settings.AudioDeviceName));
+            _deviceMissing = _settings.AudioDevice;
+            _retryOutput = _device != "auto";
+            SetAudioDevice("auto");
+        }
+
+        /// <summary>Le son ne s'ouvre pas : essaie autrement, sans toucher aux réglages. False s'il n'y a plus rien à essayer.</summary>
+        private bool TryOtherOutput()
+        {
+            if (_device == "auto" && _retryOutput)
+            {
+                _retryOutput = false;   // débranchée en route : la piste a été retirée juste avant qu'on change de sortie
+                return true;
+            }
+            if (IsPluggedIn(_device) && LeaveExclusiveAudio()) return true;
+            if (_device == "auto") return false;
+            LeaveAudioDevice();
+            _retryOutput = false;   // c'est ce qu'on fait
+            return true;
         }
 
         /// <summary>La carte son est prise, ou refuse ce format : on repasse par Windows, sans toucher au réglage.</summary>
@@ -630,35 +704,54 @@ namespace IinaWindows
         private void CheckAudioOutput(string audioSelected, bool imageSelected)
         {
             if (audioSelected != null) _audioOpened = audioSelected;
-            if (audioSelected != null || !imageSelected || _audioOpened == null || DateTime.UtcNow > _exclusiveCheckedUntil) return;
+            if (audioSelected != null || !imageSelected || _audioOpened == null) return;
+            if (DateTime.UtcNow > _outputCheckedUntil && IsPluggedIn(_device)) return;
 
             string track = _audioOpened;
             _audioOpened = null;
-            if (!LeaveExclusiveAudio()) return;
+            if (_music && _openedPath != _replayed?.Item1 && JustReplayed()) return;
+            if (!TryOtherOutput()) return;
             int index = PlaylistFiles().IndexOf(_openedPath);
             if (_music && index >= 0) Replay(index);
             else _player.SetProperty("aid", track);
         }
 
+        /// <summary>Rouvre ce morceau là où il en était, en pause s'il l'était.</summary>
         private void Replay(int index)
         {
             SyncPlaylist();
+            string path = PlaylistFiles()[index];
             _replayedId = _playlist[index].Id;
             _replayedAt = DateTime.UtcNow;
+            _replayed = Tuple.Create(path, path == _openedPath ? _openedPosition : 0);
             _player.Command("playlist-play-index", index.ToString(CultureInfo.InvariantCulture));
-            _player.SetProperty("pause", "no");
+            if (!_userPaused) _player.SetProperty("pause", "no");   // muet, le dernier morceau a pu finir aussitôt
         }
+
+        /// <summary>Sur le thread de mpv, avant la lecture du fichier.</summary>
+        private void StartReplayed()
+        {
+            var replayed = _replayed;
+            if (replayed == null || replayed.Item2 < 1 || _player.GetProperty("path") != replayed.Item1) return;
+            _replayed = Tuple.Create(replayed.Item1, 0.0);
+            _player.SetProperty("file-local-options/start", replayed.Item2.ToString("0.###", CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>Le temps de réagir, mpv a pu essayer aussi les morceaux suivants : on y reviendra normalement.</summary>
+        private bool JustReplayed() => DateTime.UtcNow - _replayedAt < TimeSpan.FromSeconds(2);
 
         private void OnPlaybackFailed(long entryId, string reason)
         {
             int index = _playlist.ToList().FindIndex(x => x.Id == entryId);
-            if (reason == T("fail.audio") && index >= 0 && LeaveExclusiveAudio())
+            if (reason == T("fail.audio"))
             {
-                Replay(index);
-                return;
+                if (entryId != _replayedId && JustReplayed()) return;
+                if (index >= 0 && TryOtherOutput())
+                {
+                    Replay(index);
+                    return;
+                }
             }
-            // Le temps de réagir, mpv a pu essayer aussi les morceaux suivants : on y reviendra normalement.
-            if (reason == T("fail.audio") && entryId != _replayedId && DateTime.UtcNow - _replayedAt < TimeSpan.FromSeconds(2)) return;
             ShowNotice(index < 0 ? null : _playlist[index].DisplayName, reason);
         }
 
@@ -1574,7 +1667,7 @@ namespace IinaWindows
             current.Contrast = (int)Math.Round(PictureLevel("contrast"));
             current.Saturation = (int)Math.Round(PictureLevel("saturation"));
 
-            var dialog = new PreferencesWindow(current) { Owner = this };
+            var dialog = new PreferencesWindow(current) { Owner = this, AudioOutputs = AudioOutput.Parse(_player.GetProperty("audio-device-list")) };
             _preferences = dialog;
             if (_pluginRun != null) dialog.LockPlugin(_pluginMeasuring);
             else dialog.PreviewPlugin = folder => _correction.Use(folder);
@@ -1628,8 +1721,10 @@ namespace IinaWindows
         /// <summary>Envoie à mpv les réglages de lecture et de sous-titres.</summary>
         private void ApplyPlayerSettings()
         {
+            ApplyAudioDevice();
             SetExclusiveAudio(_settings.ExclusiveAudio);
             ApplyAudioPlugin();
+            ApplyMediaKeys();
             _player.SetProperty("loop-file", _settings.LoopFile ? "inf" : "no");
             _player.SetProperty("sub-font-size", _settings.SubtitleFontSize.ToString(CultureInfo.InvariantCulture));
             _player.SetProperty("alang", AudioPreference.ToAlang(_settings.AudioLanguage));
@@ -2022,6 +2117,8 @@ namespace IinaWindows
 
             _prefetchCts?.Cancel();
             _thumbs?.Dispose();
+            _media?.Dispose();
+            _media = null;
             _player.Dispose();
             DismountIsos();   // après l'arrêt de mpv, qui lit le DVD depuis ce lecteur
             FinishPluginSettings();

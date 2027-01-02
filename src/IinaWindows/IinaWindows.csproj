@@ -12,8 +12,8 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
-    <Version>0.0.0.2</Version>
-    <InformationalVersion>0.0.0.2</InformationalVersion>
+    <Version>0.0.0.3</Version>
+    <InformationalVersion>0.0.0.3</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Company>wiina</Company>
     <Product>wiina</Product>
